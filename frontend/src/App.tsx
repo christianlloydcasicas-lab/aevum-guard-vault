@@ -1,122 +1,179 @@
-import { useState } from 'react'
-import heroImg from './assets/hero.png'
-import reactLogo from './assets/react.svg'
-import viteLogo from './assets/vite.svg'
-import './App.css'
+import { useState, useEffect, useCallback } from 'react';
+import { BrowserProvider, Contract, formatUnits, parseUnits } from 'ethers';
+import { AEVUM_CHAIN_ID, AEVUM_CHAIN_HEX, VAULT_ADDRESS, TUSD8_ADDRESS, EXPLORER_URL, ERC20_ABI, VAULT_ABI, styles } from './config';
+import { ActionPanels } from './ActionPanels';
 
-function App() {
-  const [count, setCount] = useState(0)
-
-  return (
-    <>
-      <section id="center">
-        <div className="hero">
-          <img src={heroImg} className="base" width="170" height="179" alt="" />
-          <img src={reactLogo} className="framework" alt="React logo" />
-          <img src={viteLogo} className="vite" alt="Vite logo" />
-        </div>
-        <div>
-          <h1>Get started</h1>
-          <p>
-            Edit <code>src/App.tsx</code> and save to test <code>HMR</code>
-          </p>
-        </div>
-        <button
-          type="button"
-          className="counter"
-          onClick={() => setCount((count) => count + 1)}
-        >
-          Count is {count}
-        </button>
-      </section>
-
-      <div className="ticks"></div>
-
-      <section id="next-steps">
-        <div id="docs">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#documentation-icon"></use>
-          </svg>
-          <h2>Documentation</h2>
-          <p>Your questions, answered</p>
-          <ul>
-            <li>
-              <a href="https://vite.dev/" target="_blank">
-                <img className="logo" src={viteLogo} alt="" />
-                Explore Vite
-              </a>
-            </li>
-            <li>
-              <a href="https://react.dev/" target="_blank">
-                <img className="button-icon" src={reactLogo} alt="" />
-                Learn more
-              </a>
-            </li>
-          </ul>
-        </div>
-        <div id="social">
-          <svg className="icon" role="presentation" aria-hidden="true">
-            <use href="/icons.svg#social-icon"></use>
-          </svg>
-          <h2>Connect with us</h2>
-          <p>Join the Vite community</p>
-          <ul>
-            <li>
-              <a href="https://github.com/vitejs/vite" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#github-icon"></use>
-                </svg>
-                GitHub
-              </a>
-            </li>
-            <li>
-              <a href="https://chat.vite.dev/" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#discord-icon"></use>
-                </svg>
-                Discord
-              </a>
-            </li>
-            <li>
-              <a href="https://x.com/vite_js" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#x-icon"></use>
-                </svg>
-                X.com
-              </a>
-            </li>
-            <li>
-              <a href="https://bsky.app/profile/vite.dev" target="_blank">
-                <svg
-                  className="button-icon"
-                  role="presentation"
-                  aria-hidden="true"
-                >
-                  <use href="/icons.svg#bluesky-icon"></use>
-                </svg>
-                Bluesky
-              </a>
-            </li>
-          </ul>
-        </div>
-      </section>
-
-      <div className="ticks"></div>
-      <section id="spacer"></section>
-    </>
-  )
+declare global {
+  interface Window { ethereum?: any; }
 }
 
-export default App
+export default function App() {
+  const [account, setAccount] = useState('');
+  const [chainOk, setChainOk] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [statusMsg, setStatusMsg] = useState('');
+  const [lastTx, setLastTx] = useState('');
+
+  const [ownerAddr, setOwnerAddr] = useState('');
+  const [guardianAddr, setGuardianAddr] = useState('');
+  const [coldBal, setColdBal] = useState('0');
+  const [hotBal, setHotBal] = useState('0');
+  const [walletTusd, setWalletTusd] = useState('0');
+  const [isFrozen, setIsFrozen] = useState(false);
+  const [coldBps, setColdBps] = useState(8000);
+  const [delaySec, setDelaySec] = useState(120);
+  const [myPolicy, setMyPolicy] = useState<{ authorized: boolean; dailyLimit: string; spentInWindow: string } | null>(null);
+  const [pendingWd, setPendingWd] = useState<{ recipient: string; amount: string; unlockTime: number; exists: boolean } | null>(null);
+
+  const switchToAevum = async () => {
+    if (!window.ethereum) return;
+    try {
+      await window.ethereum.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: AEVUM_CHAIN_HEX }] });
+    } catch (err: any) {
+      if (err.code === 4902) {
+        await window.ethereum.request({
+          method: 'wallet_addEthereumChain',
+          params: [{ chainId: AEVUM_CHAIN_HEX, chainName: 'QDay Aevum Testnet', nativeCurrency: { name: 'tQDAY', symbol: 'tQDAY', decimals: 18 }, rpcUrls: ['https://rpc-test.qday.info'], blockExplorerUrls: [EXPLORER_URL] }],
+        });
+      }
+    }
+  };
+
+  const refreshState = useCallback(async (userAddr?: string) => {
+    if (!window.ethereum) return;
+    try {
+      const provider = new BrowserProvider(window.ethereum);
+      const net = await provider.getNetwork();
+      const onAevum = Number(net.chainId) === AEVUM_CHAIN_ID;
+      setChainOk(onAevum);
+      if (!onAevum) return;
+
+      const vault = new Contract(VAULT_ADDRESS, VAULT_ABI, provider);
+      const tusd = new Contract(TUSD8_ADDRESS, ERC20_ABI, provider);
+      const [own, guard, cold, hot, frozenFlag, bps, delay, pending] = await Promise.all([
+        vault.owner(), vault.guardian(), vault.coldReserveBalance(), vault.hotOperationalBalance(),
+        vault.frozen(), vault.coldSplitBps(), vault.reserveDelay(), vault.pendingWithdrawal(),
+      ]);
+
+      setOwnerAddr(own); setGuardianAddr(guard);
+      setColdBal(formatUnits(cold, 6)); setHotBal(formatUnits(hot, 6));
+      setIsFrozen(frozenFlag); setColdBps(Number(bps)); setDelaySec(Number(delay));
+      setPendingWd({ recipient: pending.recipient, amount: formatUnits(pending.amount, 6), unlockTime: Number(pending.unlockTime), exists: pending.exists });
+
+      const active = userAddr || account;
+      if (active) {
+        const [uBal, policy] = await Promise.all([tusd.balanceOf(active), vault.spenders(active)]);
+        setWalletTusd(formatUnits(uBal, 6));
+        setMyPolicy({ authorized: policy.authorized, dailyLimit: formatUnits(policy.dailyLimit, 6), spentInWindow: formatUnits(policy.spentInWindow, 6) });
+      }
+    } catch (e) { console.error(e); }
+  }, [account]);
+
+  const connectWallet = async () => {
+    if (!window.ethereum) { setStatusMsg('Please install MetaMask or Coinbase Wallet.'); return; }
+    try {
+      const provider = new BrowserProvider(window.ethereum);
+      const accounts = await provider.send('eth_requestAccounts', []);
+      setAccount(accounts[0]);
+      await switchToAevum();
+      await refreshState(accounts[0]);
+      setStatusMsg('Wallet connected to QDay Aevum Testnet.');
+    } catch (e: any) { setStatusMsg(e?.shortMessage || e?.message || 'Connection failed'); }
+  };
+
+  useEffect(() => { if (account) refreshState(account); }, [account, refreshState]);
+
+  const sendTx = async (label: string, fn: (signer: any) => Promise<any>) => {
+    if (!account) { setStatusMsg('Connect your wallet first.'); return; }
+    setLoading(true);
+    setStatusMsg(`${label}: Waiting for signature...`);
+    try {
+      const provider = new BrowserProvider(window.ethereum);
+      const signer = await provider.getSigner();
+      const tx = await fn(signer);
+      setStatusMsg(`${label}: Confirming on Aevum Testnet...`);
+      await tx.wait();
+      setLastTx(tx.hash);
+      setStatusMsg(`${label}: Confirmed on-chain!`);
+      await refreshState(account);
+    } catch (e: any) {
+      setStatusMsg(`Error: ${e?.reason || e?.shortMessage || e?.message || 'Transaction reverted'}`);
+    } finally { setLoading(false); }
+  };
+
+  const handleDeposit = async (amt: string) => {
+    const units = parseUnits(amt || '0', 6);
+    await sendTx('Approve & Deposit tUSD8', async (signer) => {
+      const tusd = new Contract(TUSD8_ADDRESS, ERC20_ABI, signer);
+      if ((await tusd.allowance(account, VAULT_ADDRESS)) < units) {
+        await (await tusd.approve(VAULT_ADDRESS, units)).wait();
+      }
+      return new Contract(VAULT_ADDRESS, VAULT_ABI, signer).depositAndRoute(units);
+    });
+  };
+
+  const isOwner = account && ownerAddr && account.toLowerCase() === ownerAddr.toLowerCase();
+  const isGuardian = account && guardianAddr && account.toLowerCase() === guardianAddr.toLowerCase();
+
+  return (
+    <div style={styles.page}>
+      <div style={styles.container}>
+        <header style={styles.header}>
+          <div>
+            <h1 style={styles.title}>🛡️ AevumGuardVault</h1>
+            <p style={styles.subtitle}>Policy-Enforced tUSD8 Treasury & AI Agent Spend Guard on QDay Aevum (Chain ID 44005)</p>
+          </div>
+          <div style={{ display: 'flex', gap: '10px', alignItems: 'center' }}>
+            {account && !chainOk && <button onClick={switchToAevum} style={styles.warnBtn}>Switch to Aevum (44005)</button>}
+            <button onClick={connectWallet} style={styles.primaryBtn}>{account ? `${account.slice(0, 6)}...${account.slice(-4)}` : 'Connect Wallet'}</button>
+          </div>
+        </header>
+
+        {(statusMsg || lastTx) && (
+          <div style={styles.banner}>
+            <div>{statusMsg}</div>
+            {lastTx && <a href={`${EXPLORER_URL}/tx/${lastTx}`} target="_blank" rel="noreferrer" style={styles.link}>View Tx on Explorer: {lastTx.slice(0, 12)}... ↗</a>}
+          </div>
+        )}
+
+        <section style={styles.grid3}>
+          <div style={styles.card}>
+            <div style={styles.cardLabel}>COLD RESERVE ({coldBps / 100}%)</div>
+            <div style={styles.bigNum}>{coldBal} tUSD8</div>
+            <div style={styles.muted}>Time-locked ({delaySec}s cooling-off delay)</div>
+          </div>
+          <div style={styles.card}>
+            <div style={styles.cardLabel}>HOT OPERATIONAL POCKET ({(10000 - coldBps) / 100}%)</div>
+            <div style={styles.bigNum}>{hotBal} tUSD8</div>
+            <div style={styles.muted}>Scoped daily liquidity for AI agents</div>
+          </div>
+          <div style={styles.card}>
+            <div style={styles.cardLabel}>VAULT CIRCUIT BREAKER</div>
+            <div style={{ ...styles.bigNum, color: isFrozen ? '#ef4444' : '#10b981' }}>{isFrozen ? 'FROZEN (HALTED)' : 'ACTIVE & GUARDED'}</div>
+            <div style={styles.muted}>Wallet tUSD8: <strong>{walletTusd}</strong> | Role: <strong>{isOwner ? 'Owner' : isGuardian ? 'Guardian' : 'Viewer'}</strong></div>
+          </div>
+        </section>
+
+        <ActionPanels loading={loading} coldBps={coldBps} delaySec={delaySec} myPolicy={myPolicy} pendingWd={pendingWd} onDeposit={handleDeposit} onSendTx={sendTx} />
+
+        <section style={{ ...styles.card, borderColor: '#ef4444', marginTop: '20px' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
+            <div>
+              <h3 style={{ ...styles.cardTitle, color: '#f87171', margin: 0 }}>🚨 Guardian Emergency Circuit Breaker</h3>
+              <p style={{ ...styles.muted, margin: '4px 0 0 0' }}>Owner or Guardian can freeze all outbound transfers instantly. Only Guardian can unfreeze.</p>
+            </div>
+            <div style={{ display: 'flex', gap: '10px' }}>
+              <button disabled={loading || isFrozen} onClick={() => sendTx('Emergency Freeze', (s) => new Contract(VAULT_ADDRESS, VAULT_ABI, s).emergencyFreeze())} style={styles.dangerBtn}>Trigger Emergency Freeze</button>
+              <button disabled={loading || !isFrozen} onClick={() => sendTx('Guardian Unfreeze', (s) => new Contract(VAULT_ADDRESS, VAULT_ABI, s).unfreezeVault())} style={styles.successBtn}>Guardian Unfreeze</button>
+            </div>
+          </div>
+        </section>
+
+        <footer style={styles.footer}>
+          <span>Verified Vault: </span>
+          <a href={`${EXPLORER_URL}/address/${VAULT_ADDRESS}`} target="_blank" rel="noreferrer" style={styles.link}>{VAULT_ADDRESS} ↗</a>
+        </footer>
+      </div>
+    </div>
+  );
+}
