@@ -2,7 +2,7 @@
 
 **Policy-Enforced `tUSD8` Treasury & AI Agent Spend Guard on QDay Aevum**
 
-🌐 **Live Web App:** [https://vercel.app](https://vercel.app)  
+🌐 **Live Web App:** [https://aevum-guard-vault.vercel.app](https://aevum-guard-vault.vercel.app)  
 🏆 **Built for:** Aevum Builder Challenge #1: Ship on QDay (Dec 2026)
 
 ---
