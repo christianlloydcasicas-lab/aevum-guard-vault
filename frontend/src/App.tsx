@@ -1,15 +1,17 @@
 import { useState, useEffect, useCallback } from 'react';
-import { BrowserProvider, Contract, formatUnits, parseUnits } from 'ethers';
-import { AEVUM_CHAIN_ID, AEVUM_CHAIN_HEX, VAULT_ADDRESS, TUSD8_ADDRESS, EXPLORER_URL, ERC20_ABI, VAULT_ABI, styles } from './config';
+import { BrowserProvider, JsonRpcProvider, Contract, formatUnits, parseUnits } from 'ethers';
+import { AEVUM_CHAIN_ID, VAULT_ADDRESS, TUSD8_ADDRESS, EXPLORER_URL, ERC20_ABI, VAULT_ABI, styles } from './config';
 import { ActionPanels } from './ActionPanels';
 
 declare global {
   interface Window { ethereum?: any; }
 }
 
+const RPC_URL = 'https://rpc-test.qday.info';
+
 export default function App() {
   const [account, setAccount] = useState('');
-  const [chainOk, setChainOk] = useState(false);
+  const [chainId, setChainId] = useState<number>(0);
   const [loading, setLoading] = useState(false);
   const [statusMsg, setStatusMsg] = useState('');
   const [lastTx, setLastTx] = useState('');
@@ -25,31 +27,12 @@ export default function App() {
   const [myPolicy, setMyPolicy] = useState<{ authorized: boolean; dailyLimit: string; spentInWindow: string } | null>(null);
   const [pendingWd, setPendingWd] = useState<{ recipient: string; amount: string; unlockTime: number; exists: boolean } | null>(null);
 
-  const switchToAevum = async () => {
-    if (!window.ethereum) return;
-    try {
-      await window.ethereum.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: AEVUM_CHAIN_HEX }] });
-    } catch (err: any) {
-      if (err.code === 4902) {
-        await window.ethereum.request({
-          method: 'wallet_addEthereumChain',
-          params: [{ chainId: AEVUM_CHAIN_HEX, chainName: 'QDay Aevum Testnet', nativeCurrency: { name: 'tQDAY', symbol: 'tQDAY', decimals: 18 }, rpcUrls: ['https://rpc-test.qday.info'], blockExplorerUrls: [EXPLORER_URL] }],
-        });
-      }
-    }
-  };
-
   const refreshState = useCallback(async (userAddr?: string) => {
-    if (!window.ethereum) return;
     try {
-      const provider = new BrowserProvider(window.ethereum);
-      const net = await provider.getNetwork();
-      const onAevum = Number(net.chainId) === AEVUM_CHAIN_ID;
-      setChainOk(onAevum);
-      if (!onAevum) return;
+      const readProvider = new JsonRpcProvider(RPC_URL);
+      const vault = new Contract(VAULT_ADDRESS, VAULT_ABI, readProvider);
+      const tusd = new Contract(TUSD8_ADDRESS, ERC20_ABI, readProvider);
 
-      const vault = new Contract(VAULT_ADDRESS, VAULT_ABI, provider);
-      const tusd = new Contract(TUSD8_ADDRESS, ERC20_ABI, provider);
       const [own, guard, cold, hot, frozenFlag, bps, delay, pending] = await Promise.all([
         vault.owner(), vault.guardian(), vault.coldReserveBalance(), vault.hotOperationalBalance(),
         vault.frozen(), vault.coldSplitBps(), vault.reserveDelay(), vault.pendingWithdrawal(),
@@ -60,6 +43,11 @@ export default function App() {
       setIsFrozen(frozenFlag); setColdBps(Number(bps)); setDelaySec(Number(delay));
       setPendingWd({ recipient: pending.recipient, amount: formatUnits(pending.amount, 6), unlockTime: Number(pending.unlockTime), exists: pending.exists });
 
+      if (window.ethereum) {
+        const hexId = await window.ethereum.request({ method: 'eth_chainId' });
+        setChainId(parseInt(hexId, 16));
+      }
+
       const active = userAddr || account;
       if (active) {
         const [uBal, policy] = await Promise.all([tusd.balanceOf(active), vault.spenders(active)]);
@@ -69,22 +57,42 @@ export default function App() {
     } catch (e) { console.error(e); }
   }, [account]);
 
+  useEffect(() => {
+    refreshState();
+    if (!window.ethereum?.on) return;
+    const onChain = (hex: string) => setChainId(parseInt(hex, 16));
+    const onAcc = (accs: string[]) => { setAccount(accs[0] || ''); refreshState(accs[0]); };
+    window.ethereum.on('chainChanged', onChain);
+    window.ethereum.on('accountsChanged', onAcc);
+    return () => {
+      window.ethereum.removeListener('chainChanged', onChain);
+      window.ethereum.removeListener('accountsChanged', onAcc);
+    };
+  }, [refreshState]);
+
   const connectWallet = async () => {
     if (!window.ethereum) { setStatusMsg('Please install MetaMask or Coinbase Wallet.'); return; }
     try {
-      const provider = new BrowserProvider(window.ethereum);
-      const accounts = await provider.send('eth_requestAccounts', []);
+      const accounts: string[] = await window.ethereum.request({ method: 'eth_requestAccounts' });
+      const hexId: string = await window.ethereum.request({ method: 'eth_chainId' });
+      const currentChain = parseInt(hexId, 16);
       setAccount(accounts[0]);
-      await switchToAevum();
+      setChainId(currentChain);
       await refreshState(accounts[0]);
-      setStatusMsg('Wallet connected to QDay Aevum Testnet.');
-    } catch (e: any) { setStatusMsg(e?.shortMessage || e?.message || 'Connection failed'); }
+      setStatusMsg(currentChain === AEVUM_CHAIN_ID
+        ? 'Connected to QDay Aevum Testnet (44005).'
+        : `Wallet connected (Chain ${currentChain}). Select QDay Aevum (44005) in your wallet network menu.`);
+    } catch (e: any) {
+      setStatusMsg(`Wallet prompt closed: ${e?.message || 'Please unlock your wallet extension and click Connect.'}`);
+    }
   };
-
-  useEffect(() => { if (account) refreshState(account); }, [account, refreshState]);
 
   const sendTx = async (label: string, fn: (signer: any) => Promise<any>) => {
     if (!account) { setStatusMsg('Connect your wallet first.'); return; }
+    if (chainId !== AEVUM_CHAIN_ID) {
+      setStatusMsg(`Wrong network (${chainId}). Switch to QDay Aevum (44005) inside your wallet first.`);
+      return;
+    }
     setLoading(true);
     setStatusMsg(`${label}: Waiting for signature...`);
     try {
@@ -124,7 +132,9 @@ export default function App() {
             <p style={styles.subtitle}>Policy-Enforced tUSD8 Treasury & AI Agent Spend Guard on QDay Aevum (Chain ID 44005)</p>
           </div>
           <div style={{ display: 'flex', gap: '10px', alignItems: 'center' }}>
-            {account && !chainOk && <button onClick={switchToAevum} style={styles.warnBtn}>Switch to Aevum (44005)</button>}
+            {account && chainId !== AEVUM_CHAIN_ID && (
+              <span style={styles.warnBtn}>Switch Wallet to 44005 (Now: {chainId})</span>
+            )}
             <button onClick={connectWallet} style={styles.primaryBtn}>{account ? `${account.slice(0, 6)}...${account.slice(-4)}` : 'Connect Wallet'}</button>
           </div>
         </header>
