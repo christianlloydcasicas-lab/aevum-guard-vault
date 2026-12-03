@@ -19,7 +19,7 @@ AevumGuardVault protects crypto treasuries and autonomous AI agents from runaway
 ### Deployed Contracts (QDay Aevum Testnet — Chain ID `44005`)
 * **AevumGuardVault:** [`0x0F7AcFD2B1a923818B504fDb786CBef8a6054dAa`](https://qday.info)
 * **tUSD8 Stablecoin:** [`0x456569838f1d43009A91ebA4263147Afd7233483`](https://qday.info)
-* **RPC / Explorer:** `https://qday.info` | `https://qday.info`
+* **RPC / Explorer:** `https://rpc-test.qday.info` | `https://explorer-test.qday.info`
 
 ---
 
