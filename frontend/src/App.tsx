@@ -7,7 +7,7 @@ declare global {
   interface Window { ethereum?: any; }
 }
 
-const RPC_URL = 'https://rpc-test.qday.info';
+const RPC_URL = 'https://qday.info';
 
 export default function App() {
   const [account, setAccount] = useState('');
@@ -15,7 +15,6 @@ export default function App() {
   const [loading, setLoading] = useState(false);
   const [statusMsg, setStatusMsg] = useState('');
   const [lastTx, setLastTx] = useState('');
-
   const [ownerAddr, setOwnerAddr] = useState('');
   const [guardianAddr, setGuardianAddr] = useState('');
   const [coldBal, setColdBal] = useState('0');
@@ -29,38 +28,47 @@ export default function App() {
 
   const refreshState = useCallback(async (userAddr?: string) => {
     try {
-      const readProvider = new JsonRpcProvider(RPC_URL);
-      const vault = new Contract(VAULT_ADDRESS, VAULT_ABI, readProvider);
-      const tusd = new Contract(TUSD8_ADDRESS, ERC20_ABI, readProvider);
-
-      const [own, guard, cold, hot, frozenFlag, bps, delay, pending] = await Promise.all([
-        vault.owner(), vault.guardian(), vault.coldReserveBalance(), vault.hotOperationalBalance(),
-        vault.frozen(), vault.coldSplitBps(), vault.reserveDelay(), vault.pendingWithdrawal(),
-      ]);
-
-      setOwnerAddr(own); setGuardianAddr(guard);
-      setColdBal(formatUnits(cold, 6)); setHotBal(formatUnits(hot, 6));
-      setIsFrozen(frozenFlag); setColdBps(Number(bps)); setDelaySec(Number(delay));
-      setPendingWd({ recipient: pending.recipient, amount: formatUnits(pending.amount, 6), unlockTime: Number(pending.unlockTime), exists: pending.exists });
-
+      let currentChain = 0;
       if (window.ethereum) {
         const hexId = await window.ethereum.request({ method: 'eth_chainId' });
-        setChainId(parseInt(hexId, 16));
+        currentChain = parseInt(hexId, 16);
+        setChainId(currentChain);
       }
+      const provider = window.ethereum && currentChain === AEVUM_CHAIN_ID
+        ? new BrowserProvider(window.ethereum)
+        : new JsonRpcProvider(RPC_URL);
+
+      const vault = new Contract(VAULT_ADDRESS, VAULT_ABI, provider);
+      const tusd = new Contract(TUSD8_ADDRESS, ERC20_ABI, provider);
+      const [own, guard, cold, hot, frozenFlag, bps, delay, pending] = await Promise.all([
+        vault.owner().catch(() => ''), vault.guardian().catch(() => ''),
+        vault.coldReserveBalance().catch(() => 0n), vault.hotOperationalBalance().catch(() => 0n),
+        vault.frozen().catch(() => false), vault.coldSplitBps().catch(() => 8000n),
+        vault.reserveDelay().catch(() => 120n),
+        vault.pendingWithdrawal().catch(() => ({ recipient: '', amount: 0n, unlockTime: 0n, exists: false })),
+      ]);
+
+      if (own) setOwnerAddr(own);
+      if (guard) setGuardianAddr(guard);
+      setColdBal(formatUnits(cold, 6)); setHotBal(formatUnits(hot, 6));
+      setIsFrozen(Boolean(frozenFlag)); setColdBps(Number(bps)); setDelaySec(Number(delay));
+      setPendingWd({ recipient: pending.recipient || '', amount: formatUnits(pending.amount || 0n, 6), unlockTime: Number(pending.unlockTime || 0n), exists: Boolean(pending.exists) });
 
       const active = userAddr || account;
       if (active) {
-        const [uBal, policy] = await Promise.all([tusd.balanceOf(active), vault.spenders(active)]);
+        const [uBal, policy] = await Promise.all([
+          tusd.balanceOf(active).catch(() => 0n),
+          vault.spenders(active).catch(() => ({ authorized: false, dailyLimit: 0n, spentInWindow: 0n })),
+        ]);
         setWalletTusd(formatUnits(uBal, 6));
-        setMyPolicy({ authorized: policy.authorized, dailyLimit: formatUnits(policy.dailyLimit, 6), spentInWindow: formatUnits(policy.spentInWindow, 6) });
+        setMyPolicy({ authorized: Boolean(policy.authorized), dailyLimit: formatUnits(policy.dailyLimit || 0n, 6), spentInWindow: formatUnits(policy.spentInWindow || 0n, 6) });
       }
     } catch (e) { console.error(e); }
   }, [account]);
-
   useEffect(() => {
     refreshState();
     if (!window.ethereum?.on) return;
-    const onChain = (hex: string) => setChainId(parseInt(hex, 16));
+    const onChain = (hex: string) => { setChainId(parseInt(hex, 16)); refreshState(); };
     const onAcc = (accs: string[]) => { setAccount(accs[0] || ''); refreshState(accs[0]); };
     window.ethereum.on('chainChanged', onChain);
     window.ethereum.on('accountsChanged', onAcc);
@@ -83,7 +91,7 @@ export default function App() {
         ? 'Connected to QDay Aevum Testnet (44005).'
         : `Wallet connected (Chain ${currentChain}). Select QDay Aevum (44005) in your wallet network menu.`);
     } catch (e: any) {
-      setStatusMsg(`Wallet prompt closed: ${e?.message || 'Please unlock your wallet extension and click Connect.'}`);
+      setStatusMsg(`Wallet prompt closed: ${e?.message || 'Unlock wallet and click Connect.'}`);
     }
   };
 
@@ -119,7 +127,6 @@ export default function App() {
       return new Contract(VAULT_ADDRESS, VAULT_ABI, signer).depositAndRoute(units);
     });
   };
-
   const isOwner = account && ownerAddr && account.toLowerCase() === ownerAddr.toLowerCase();
   const isGuardian = account && guardianAddr && account.toLowerCase() === guardianAddr.toLowerCase();
 
@@ -132,9 +139,7 @@ export default function App() {
             <p style={styles.subtitle}>Policy-Enforced tUSD8 Treasury & AI Agent Spend Guard on QDay Aevum (Chain ID 44005)</p>
           </div>
           <div style={{ display: 'flex', gap: '10px', alignItems: 'center' }}>
-            {account && chainId !== AEVUM_CHAIN_ID && (
-              <span style={styles.warnBtn}>Switch Wallet to 44005 (Now: {chainId})</span>
-            )}
+            {account && chainId !== AEVUM_CHAIN_ID && <span style={styles.warnBtn}>Switch Wallet to 44005 (Now: {chainId})</span>}
             <button onClick={connectWallet} style={styles.primaryBtn}>{account ? `${account.slice(0, 6)}...${account.slice(-4)}` : 'Connect Wallet'}</button>
           </div>
         </header>
