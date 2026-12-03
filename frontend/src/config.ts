@@ -1,7 +1,7 @@
 import type { CSSProperties } from 'react';
 
 export const AEVUM_CHAIN_ID = 44005;
-export const AEVUM_CHAIN_HEX = '0xad75';
+export const AEVUM_CHAIN_HEX = '0xabe5';
 export const VAULT_ADDRESS = '0x0F7AcFD2B1a923818B504fDb786CBef8a6054dAa';
 export const TUSD8_ADDRESS = '0x456569838f1d43009A91ebA4263147Afd7233483';
 export const EXPLORER_URL = 'https://qday.info';
