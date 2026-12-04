@@ -10,11 +10,11 @@ declare global {
 const RPC_URL = 'https://qday.info';
 
 export default function App() {
-  const [account, setAccount] = useState('');
+  const [account, setAccount] = useState(() => localStorage.getItem('agv_account') || '');
   const [chainId, setChainId] = useState<number>(0);
   const [loading, setLoading] = useState(false);
   const [statusMsg, setStatusMsg] = useState('');
-  const [lastTx, setLastTx] = useState('');
+  const [lastTx, setLastTx] = useState(() => localStorage.getItem('agv_lastTx') || '');
   const [ownerAddr, setOwnerAddr] = useState('');
   const [guardianAddr, setGuardianAddr] = useState('');
   const [coldBal, setColdBal] = useState('0');
@@ -84,7 +84,7 @@ export default function App() {
       const accounts: string[] = await window.ethereum.request({ method: 'eth_requestAccounts' });
       const hexId: string = await window.ethereum.request({ method: 'eth_chainId' });
       const currentChain = parseInt(hexId, 16);
-      setAccount(accounts[0]);
+      localStorage.setItem('agv_account', accounts[0]); setAccount(accounts[0]);
       setChainId(currentChain);
       await refreshState(accounts[0]);
       setStatusMsg(currentChain === AEVUM_CHAIN_ID
