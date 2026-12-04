@@ -69,7 +69,7 @@ export default function App() {
     refreshState();
     if (!window.ethereum?.on) return;
     const onChain = (hex: string) => { setChainId(parseInt(hex, 16)); refreshState(); };
-    const onAcc = (accs: string[]) => { setAccount(accs[0] || ''); refreshState(accs[0]); };
+    const onAcc = (accs: string[]) => { if (accs && accs.length > 0) { setAccount(accs[0]); refreshState(accs[0]); } };
     window.ethereum.on('chainChanged', onChain);
     window.ethereum.on('accountsChanged', onAcc);
     return () => {
@@ -107,9 +107,9 @@ export default function App() {
       const provider = new BrowserProvider(window.ethereum);
       const signer = await provider.getSigner();
       const tx = await fn(signer);
-      setStatusMsg(`${label}: Confirming on Aevum Testnet...`);
-      await tx.wait();
       setLastTx(tx.hash);
+      setStatusMsg(`${label}: Confirming on Aevum Testnet...`);
+      await new JsonRpcProvider(RPC_URL).waitForTransaction(tx.hash);
       setStatusMsg(`${label}: Confirmed on-chain!`);
       await refreshState(account);
     } catch (e: any) {
